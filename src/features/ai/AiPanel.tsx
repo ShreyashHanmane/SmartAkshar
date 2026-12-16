@@ -71,7 +71,10 @@ export function AiPanel({ source, actions, autoRun, notebookId, onClose }: Props
   useEffect(() => {
     getAiStatus()
       .then(setStatus)
-      .catch(() => setStatus({ enabled: false, limit: AI_DAILY_LIMIT, used: 0 }));
+      .catch((e) => {
+        setStatus({ enabled: false, limit: AI_DAILY_LIMIT, used: 0 });
+        setError(t(ERRORS[e instanceof ApiError ? e.code : ''] ?? 'ai.error.provider'));
+      });
     return () => abort.current?.abort();
   }, []);
 

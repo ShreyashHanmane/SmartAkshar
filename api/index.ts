@@ -652,9 +652,11 @@ class BurstLimiter {
 
 const aiBurstLimiter = new BurstLimiter(5, 60_000);
 
-function abortOnClose(req: IncomingMessage): AbortSignal {
+function abortOnClose(res: ServerResponse): AbortSignal {
   const controller = new AbortController();
-  req.socket?.once('close', () => controller.abort());
+  res.once('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
   return controller.signal;
 }
 
@@ -790,6 +792,22 @@ class AiProviderError extends Error {
   }
 }
 
+const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'] as const;
+
+function thinkingConfigFor(model: string): Record<string, unknown> | undefined {
+  if (model.startsWith('gemini-2.5')) return { thinkingBudget: 0 };
+  if (model.startsWith('gemini-2') || model.startsWith('gemini-1')) return undefined;
+  return { thinkingLevel: 'minimal' };
+}
+
+function isModelCompatError(err: unknown): boolean {
+  return (
+    err instanceof AiProviderError &&
+    err.code === 'provider' &&
+    Boolean(err.detail?.startsWith('http-404') || err.detail?.startsWith('http-400'))
+  );
+}
+
 async function generateGemini(
   key: string,
   model: string,
@@ -804,13 +822,14 @@ async function generateGemini(
 ) {
   const parts: Record<string, unknown>[] = [{ text: input.prompt }];
   if (input.imagePng) parts.push({ inlineData: { mimeType: 'image/png', data: input.imagePng } });
+  const thinkingConfig = thinkingConfigFor(model);
   const body = {
     systemInstruction: { parts: [{ text: input.system }] },
     contents: [{ role: 'user', parts }],
     generationConfig: {
       temperature: 0.3,
       maxOutputTokens: input.maxOutputTokens,
-      thinkingConfig: model.startsWith('gemini-2') ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' },
+      ...(thinkingConfig ? { thinkingConfig } : {}),
       ...(input.json
         ? {
             responseMimeType: 'application/json',
@@ -1800,22 +1819,35 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       store.aiUsage[today] = usedToday + 1;
       persistStore(uid, store);
 
-      const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash';
-      const signal = AbortSignal.any([AbortSignal.timeout(AI_TIMEOUT_MS), abortOnClose(req)]);
+      const configuredModel = process.env.GEMINI_MODEL?.trim();
+      const modelsToTry = configuredModel ? [configuredModel] : [...DEFAULT_GEMINI_MODELS];
+      const signal = AbortSignal.any([AbortSignal.timeout(AI_TIMEOUT_MS), abortOnClose(res)]);
       const started = Date.now();
       let status = 'ok';
       let detail: string | undefined;
       let tokens: { in?: number | undefined; out?: number | undefined } = {};
 
       try {
-        const out = await generateGemini(key, model, {
+        const generateInput = {
           system: AI_SYSTEM,
           prompt: buildAiPrompt(body),
           imagePng: body.image?.slice('data:image/png;base64,'.length),
           json: body.action === 'flashcards',
           maxOutputTokens: body.action === 'flashcards' ? 1500 : 1024,
           signal,
-        });
+        };
+        let out: Awaited<ReturnType<typeof generateGemini>> | undefined;
+        let lastErr: unknown;
+        for (const [i, candidateModel] of modelsToTry.entries()) {
+          try {
+            out = await generateGemini(key, candidateModel, generateInput);
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (signal.aborted || !isModelCompatError(err) || i === modelsToTry.length - 1) throw err;
+          }
+        }
+        if (!out) throw lastErr;
 
         tokens = { in: out.inputTokens, out: out.outputTokens };
 

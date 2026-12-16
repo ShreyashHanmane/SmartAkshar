@@ -14,6 +14,12 @@ interface GeminiResponse {
  * Google Gemini over plain HTTPS (no SDK). The key stays in the server
  * process; it is sent only to Google in a header, never logged or returned.
  */
+function thinkingConfigFor(model: string): Record<string, unknown> | undefined {
+  if (model.startsWith('gemini-2.5')) return { thinkingBudget: 0 };
+  if (model.startsWith('gemini-2') || model.startsWith('gemini-1')) return undefined;
+  return { thinkingLevel: 'minimal' };
+}
+
 export class GeminiProvider implements AiProvider {
   readonly name = 'gemini';
   private key: string;
@@ -27,6 +33,7 @@ export class GeminiProvider implements AiProvider {
   async generate(input: AiInput): Promise<AiOutput> {
     const parts: Record<string, unknown>[] = [{ text: input.prompt }];
     if (input.imagePng) parts.push({ inlineData: { mimeType: 'image/png', data: input.imagePng } });
+    const thinkingConfig = thinkingConfigFor(this.model);
     const body = {
       systemInstruction: { parts: [{ text: input.system }] },
       contents: [{ role: 'user', parts }],
@@ -35,9 +42,7 @@ export class GeminiProvider implements AiProvider {
         maxOutputTokens: input.maxOutputTokens,
         // Thinking tokens count against maxOutputTokens; left on, they can use
         // the whole budget and return no text. These tasks don't need it.
-        thinkingConfig: this.model.startsWith('gemini-2')
-          ? { thinkingBudget: 0 }
-          : { thinkingLevel: 'minimal' },
+        ...(thinkingConfig ? { thinkingConfig } : {}),
         ...(input.json
           ? {
               responseMimeType: 'application/json',
@@ -87,4 +92,40 @@ export class GeminiProvider implements AiProvider {
       outputTokens: data.usageMetadata?.candidatesTokenCount,
     };
   }
+}
+
+export const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'] as const;
+
+function isModelCompatError(err: unknown): boolean {
+  return (
+    err instanceof AiProviderError &&
+    err.code === 'provider' &&
+    Boolean(err.detail?.startsWith('http-404') || err.detail?.startsWith('http-400'))
+  );
+}
+
+/**
+ * Returns a Gemini provider pinned to `configuredModel`, or one that tries the
+ * default model chain when no model is explicitly configured.
+ */
+export function createGeminiProvider(key: string, configuredModel?: string): AiProvider {
+  const pinned = configuredModel?.trim();
+  if (pinned) return new GeminiProvider(key, pinned);
+
+  const providers = DEFAULT_GEMINI_MODELS.map((m) => new GeminiProvider(key, m));
+  return {
+    name: 'gemini',
+    async generate(input: AiInput): Promise<AiOutput> {
+      let lastErr: unknown;
+      for (const [i, provider] of providers.entries()) {
+        try {
+          return await provider.generate(input);
+        } catch (err) {
+          lastErr = err;
+          if (input.signal.aborted || !isModelCompatError(err) || i === providers.length - 1) throw err;
+        }
+      }
+      throw lastErr;
+    },
+  };
 }

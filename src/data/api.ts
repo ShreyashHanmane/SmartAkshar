@@ -54,15 +54,17 @@ export async function request(
   const isHtml = contentType.includes('text/html');
 
   if (!res.ok) {
-    markReachable(false);
     let code = 'server';
+    let parsedError = false;
     if (!isHtml) {
       try {
         code = ((await res.json()) as { error?: string }).error ?? code;
+        parsedError = true;
       } catch {
         // Non-JSON error body.
       }
     }
+    markReachable(!isHtml && (parsedError || res.status < 500));
     throw new ApiError(res.status, code);
   }
 

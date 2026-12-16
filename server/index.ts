@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { GeminiProvider } from './ai/gemini.ts';
+import { createGeminiProvider } from './ai/gemini.ts';
 import { createApp } from './app.ts';
 
 /**
@@ -24,7 +24,7 @@ const distDir =
 
 // AI is optional: only on when a Gemini key is configured.
 const key = process.env.GEMINI_API_KEY?.trim();
-const ai = key ? new GeminiProvider(key, process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash') : null;
+const ai = key ? createGeminiProvider(key, process.env.GEMINI_MODEL) : null;
 
 const app = createApp({ dataDir, distDir, ai, log: (m) => console.error(m) });
 app.server.listen(port, host, () => {

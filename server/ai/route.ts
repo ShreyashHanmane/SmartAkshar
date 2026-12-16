@@ -51,7 +51,7 @@ export async function aiRun(ctx: AiCtx) {
   if (reserved.changes === 0) throw new HttpError(429, 'quota');
 
   const started = Date.now();
-  const signal = AbortSignal.any([AbortSignal.timeout(AI_TIMEOUT_MS), abortOnClose(ctx.req)]);
+  const signal = AbortSignal.any([AbortSignal.timeout(AI_TIMEOUT_MS), abortOnClose(ctx.res)]);
   let status = 'ok';
   let detail: string | undefined;
   let tokens: { in?: number | undefined; out?: number | undefined } = {};
@@ -100,9 +100,11 @@ export async function aiRun(ctx: AiCtx) {
   }
 }
 
-function abortOnClose(req: import('node:http').IncomingMessage): AbortSignal {
+function abortOnClose(res: import('node:http').ServerResponse): AbortSignal {
   const controller = new AbortController();
-  req.socket.once('close', () => controller.abort());
+  res.once('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
   return controller.signal;
 }
 

@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { mkdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -35,6 +37,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.GEMINI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
+  delete process.env.GEMINI_MODEL;
 });
 
 const nativeFetch = globalThis.fetch;
@@ -71,6 +74,7 @@ describe('Serverless AI endpoints (api/index.ts)', () => {
   it('GET /api/ai/status reports enabled=false when key is missing and matches schema', async () => {
     delete process.env.GEMINI_API_KEY;
     delete process.env.GOOGLE_API_KEY;
+  delete process.env.GEMINI_MODEL;
 
     const res = await request('GET', '/api/ai/status');
     expect(res.status).toBe(200);
@@ -111,6 +115,7 @@ describe('Serverless AI endpoints (api/index.ts)', () => {
   it('POST /api/ai/run returns 503 when key is missing', async () => {
     delete process.env.GEMINI_API_KEY;
     delete process.env.GOOGLE_API_KEY;
+  delete process.env.GEMINI_MODEL;
 
     const res = await request('POST', '/api/ai/run', { action: 'explain', text: 'gravity' });
     expect(res.status).toBe(503);
@@ -211,5 +216,111 @@ describe('Serverless AI endpoints (api/index.ts)', () => {
     });
     const statusJson = await statusRes.json();
     expect(statusJson.used).toBe(0);
+  });
+
+  it('POST /api/ai/run falls back to gemini-2.5-flash when GEMINI_MODEL is unset and gemini-3.5-flash returns 404', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    delete process.env.GEMINI_MODEL;
+
+    const calledModels: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+        if (url.includes('generativelanguage.googleapis.com')) {
+          const model = /models\/([^:]+)/.exec(url)?.[1] ?? '';
+          calledModels.push(model);
+          if (model === 'gemini-3.5-flash') {
+            return new Response(JSON.stringify({ error: { status: 'NOT_FOUND' } }), { status: 404 });
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: 'Fallback answer' }] }, finishReason: 'STOP' }],
+            }),
+            { status: 200 },
+          );
+        }
+        return nativeFetch(input, init);
+      }),
+    );
+
+    const res = await request(
+      'POST',
+      '/api/ai/run',
+      { action: 'explain', text: 'F = ma' },
+      { 'X-Akshar': '1', 'X-Akshar-User': 'fallback-student' },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: 'Fallback answer' });
+    expect(calledModels).toEqual(['gemini-3.5-flash', 'gemini-2.5-flash']);
+  });
+
+  it('POST /api/ai/run ignores premature req.socket close before response ends', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+
+    const req = Object.assign(
+      Readable.from([Buffer.from(JSON.stringify({ action: 'explain', text: 'Work and energy' }))]),
+      {
+        method: 'POST',
+        url: '/api/ai/run',
+        headers: {
+          'content-type': 'application/json',
+          'x-akshar': '1',
+          'x-akshar-user': 'close-student',
+        },
+        socket: new EventEmitter(),
+      },
+    );
+
+    let signalAbortedDuringFetch = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        // Simulate serverless request socket closing once request body finishes.
+        req.socket.emit('close');
+        await new Promise((r) => setTimeout(r, 10));
+        signalAbortedDuringFetch = init?.signal?.aborted ?? true;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Still answered' }] }, finishReason: 'STOP' }],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    let resStatus = 0;
+    let resBody = '';
+    const resEmitter = new EventEmitter();
+    const res = Object.assign(resEmitter, {
+      statusCode: 200,
+      writableEnded: false,
+      headersSent: false,
+      setHeader() {
+        return this;
+      },
+      writeHead(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      end(chunk?: Buffer | string) {
+        resStatus = this.statusCode;
+        resBody = chunk ? chunk.toString() : '';
+        this.writableEnded = true;
+        this.headersSent = true;
+        resEmitter.emit('finish');
+        resEmitter.emit('close');
+        return this;
+      },
+    });
+
+    await handler(
+      req as unknown as http.IncomingMessage,
+      res as unknown as http.ServerResponse,
+    );
+
+    expect(signalAbortedDuringFetch).toBe(false);
+    expect(resStatus).toBe(200);
+    expect(JSON.parse(resBody)).toEqual({ text: 'Still answered' });
   });
 });
