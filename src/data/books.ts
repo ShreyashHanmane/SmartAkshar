@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { BOOK_MIME, type BookFormat } from '../shared/fileTypes';
 import { positionSchema } from '../shared/schemas';
 import { ApiError, getJson, request, send } from './api';
-import { live } from './events';
+import { live, notifyTopics } from './events';
 import { getFirebase } from './firebase';
 
 const enc = encodeURIComponent;
@@ -85,7 +85,7 @@ export function importBook(
     xhr.setRequestHeader('X-Page-Count', String(Math.max(0, Math.round(meta.pageCount))));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
-      if (xhr.status === 201) resolve((JSON.parse(xhr.responseText) as { id: string }).id);
+      if (xhr.status === 201) { notifyTopics('books'); resolve((JSON.parse(xhr.responseText) as { id: string }).id); }
       else {
         let code = 'server';
         try {
@@ -108,20 +108,20 @@ export async function downloadBook(book: Book): Promise<ArrayBuffer> {
 }
 
 export async function markOpened(_uid: string, id: string) {
-  await send('PATCH', `/api/books/${enc(id)}`, { opened: true });
+  await send('PATCH', `/api/books/${enc(id)}`, { opened: true }); notifyTopics('books', `book:${id}`);
 }
 
 export async function saveProgress(_uid: string, id: string, progress: number, position: Position) {
-  await send('PATCH', `/api/books/${enc(id)}`, { progress: Math.max(0, Math.min(1, progress)), position });
+  await send('PATCH', `/api/books/${enc(id)}`, { progress: Math.max(0, Math.min(1, progress)), position }); notifyTopics('books', `book:${id}`);
 }
 
 export async function updateBookMeta(_uid: string, id: string, patch: { title?: string; notebookId?: string | null; pageCount?: number }) {
-  await send('PATCH', `/api/books/${enc(id)}`, patch);
+  await send('PATCH', `/api/books/${enc(id)}`, patch); notifyTopics('books', `book:${id}`);
 }
 
 /** Deletes highlights, the file, and the book. A linked notes notebook is kept. */
 export async function deleteBook(_uid: string, book: Book): Promise<void> {
-  await send('DELETE', `/api/books/${enc(book.id)}`);
+  await send('DELETE', `/api/books/${enc(book.id)}`); notifyTopics('books', `book:${book.id}`);
 }
 
 // --- highlights --------------------------------------------------------------
@@ -152,9 +152,9 @@ export async function addHighlight(_uid: string, bookId: string, h: Omit<Highlig
     exact: h.exact.slice(0, 2000),
     prefix: h.prefix.slice(0, 64),
     suffix: h.suffix.slice(0, 64),
-  });
+  }); notifyTopics(`highlights:${bookId}`);
 }
 
 export async function removeHighlight(_uid: string, bookId: string, id: string): Promise<void> {
-  await send('DELETE', `/api/books/${enc(bookId)}/highlights/${enc(id)}`);
+  await send('DELETE', `/api/books/${enc(bookId)}/highlights/${enc(id)}`); notifyTopics(`highlights:${bookId}`);
 }

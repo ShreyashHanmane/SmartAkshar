@@ -618,7 +618,7 @@ async function receiveFile(ctx: Ctx, uid: string, kind: 'images' | 'books', limi
 function fileName(ctx: Ctx): string {
   const raw = ctx.req.headers['x-file-name'];
   if (typeof raw !== 'string' || !raw.trim()) throw new HttpError(400, 'file-name-required');
-  let name = '';
+  let name: string;
   try {
     name = decodeURIComponent(raw).slice(0, 255);
   } catch {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Element } from '../features/whiteboard/model';
 import { getJson, newId, send } from './api';
 import { parseElements, toStored } from './elements';
-import { live } from './events';
+import { live, notifyTopics } from './events';
 
 export interface Page {
   id: string;
@@ -42,6 +42,7 @@ export async function savePage(
     index,
     elements: elements.map(toStored),
   })) as { updatedAt?: number } | null;
+  notifyTopics(`pages:${notebookId}`, 'notebooks');
   return res?.updatedAt ?? 0;
 }
 
@@ -60,6 +61,7 @@ export async function replaceAllPages(
   _existingIds: string[],
 ): Promise<void> {
   await send('POST', `/api/notebooks/${enc(notebookId)}/replace`, { mode, pages: pages.map((p) => p.map(toStored)) });
+  notifyTopics(`pages:${notebookId}`, 'notebooks', `notebook:${notebookId}`);
 }
 
 /** The server updates "last edited" on every page save; nothing extra to do. */

@@ -219,7 +219,7 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
       onClose();
     } catch (error) {
       const code = authErrorCode(error);
-      if (code === 'invalid-credentials') setErrors({ current: t('settings.currentPasswordWrong') });
+      if (code === 'invalid-credentials' || code === 'auth/wrong-password' || code === 'auth/invalid-credential') setErrors({ current: t('settings.currentPasswordWrong') });
       else setErrors({ form: t(authErrorMessage(code, 'other') ?? 'auth.error.generic') });
     } finally {
       setBusy(false);

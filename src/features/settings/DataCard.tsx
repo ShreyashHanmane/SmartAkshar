@@ -125,7 +125,7 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
     } catch (err) {
       const code = authErrorCode(err);
       setError(
-        code === 'invalid-credentials'
+        code === 'invalid-credentials' || code === 'auth/wrong-password' || code === 'auth/invalid-credential'
           ? t('settings.currentPasswordWrong')
           : t(authErrorMessage(code, 'other') ?? 'auth.error.generic'),
       );

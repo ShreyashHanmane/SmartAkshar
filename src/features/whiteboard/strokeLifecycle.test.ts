@@ -74,7 +74,7 @@ describe('Whiteboard stroke lifecycle regression tests', () => {
 
   it('verifies strokes remain visible across the full lifecycle: drawing, state update, autosave, and reload', async () => {
     vi.useFakeTimers();
-    let savedPages: StorePage[] = [];
+    const savedPages: StorePage[] = [];
     const serverStorage: Record<string, unknown[]> = {};
     let serverTime = 1000;
 
@@ -137,7 +137,7 @@ describe('Whiteboard stroke lifecycle regression tests', () => {
 
   it('verifies rapid successive strokes are preserved without dropping earlier strokes during state updates', async () => {
     vi.useFakeTimers();
-    let savedPages: StorePage[] = [];
+    const savedPages: StorePage[] = [];
     const serverStorage: Record<string, unknown[]> = {};
     let serverTime = 2000;
 

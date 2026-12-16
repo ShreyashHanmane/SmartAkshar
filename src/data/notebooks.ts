@@ -3,7 +3,7 @@ import type { Element } from '../features/whiteboard/model';
 import { LIMITS, type Notebook, notebookSchema } from '../shared/schemas';
 import { ApiError, getJson, newId, send } from './api';
 import { parseElements } from './elements';
-import { live } from './events';
+import { live, notifyTopics } from './events';
 
 export type { Notebook };
 const enc = encodeURIComponent;
@@ -45,12 +45,12 @@ export function subscribeNotebook(_uid: string, id: string, next: (n: Notebook |
 /** Creates a notebook (with its first empty page). The id is known right away. */
 export function createNotebook(_uid: string, input: { title: string; subjectId: string | null }): { id: string; done: Promise<void> } {
   const id = newId();
-  const done = send('PUT', `/api/notebooks/${enc(id)}`, { title: cleanTitle(input.title), subjectId: input.subjectId }).then(() => undefined);
+  const done = send('PUT', `/api/notebooks/${enc(id)}`, { title: cleanTitle(input.title), subjectId: input.subjectId }).then(() => { notifyTopics('notebooks', `notebook:${id}`); });
   return { id, done };
 }
 
 export async function renameNotebook(_uid: string, id: string, title: string): Promise<void> {
-  await send('PATCH', `/api/notebooks/${enc(id)}`, { title: cleanTitle(title) });
+  await send('PATCH', `/api/notebooks/${enc(id)}`, { title: cleanTitle(title) }); notifyTopics('notebooks', `notebook:${id}`);
 }
 
 export async function updateNotebook(
@@ -58,12 +58,12 @@ export async function updateNotebook(
   id: string,
   patch: Partial<Pick<Notebook, 'paper' | 'background' | 'subjectId'>>,
 ): Promise<void> {
-  await send('PATCH', `/api/notebooks/${enc(id)}`, patch);
+  await send('PATCH', `/api/notebooks/${enc(id)}`, patch); notifyTopics('notebooks', `notebook:${id}`);
 }
 
 /** Deletes the notebook with every page, its typed note, and its images. */
 export async function deleteNotebook(_uid: string, id: string): Promise<void> {
-  await send('DELETE', `/api/notebooks/${enc(id)}`);
+  await send('DELETE', `/api/notebooks/${enc(id)}`); notifyTopics('notebooks', `notebook:${id}`, 'books');
 }
 
 /** Elements of the first page (for dashboard thumbnails). */

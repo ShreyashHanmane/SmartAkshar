@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAX_FLUSH_SECONDS } from '../shared/schemas';
 import { ApiError, getJson, send } from './api';
-import { live } from './events';
+import { live, notifyTopics } from './events';
 
 export { MAX_FLUSH_SECONDS };
 /** Seconds of tracked study per local calendar day (YYYY-MM-DD). */
@@ -32,5 +32,5 @@ export function subscribeActivity(_uid: string, fromKey: string, next: (days: Ac
 
 export async function addStudySeconds(_uid: string, key: string, seconds: number): Promise<void> {
   const amount = Math.max(1, Math.min(MAX_FLUSH_SECONDS, Math.round(seconds)));
-  await send('POST', '/api/activity', { day: key, seconds: amount });
+  await send('POST', '/api/activity', { day: key, seconds: amount }); notifyTopics('activity');
 }

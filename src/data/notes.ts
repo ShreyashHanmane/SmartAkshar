@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { type ImageKind, IMAGE_EXT } from '../shared/images';
 import { isOwnImage } from '../shared/clean';
 import { ApiError, getJson, request, send } from './api';
-import { live } from './events';
+import { live, notifyTopics } from './events';
 
 /** Tiptap document JSON (cleaned by cleanContent in the browser and on the server). */
 export type NoteContent = Record<string, unknown>;
@@ -29,6 +29,7 @@ export function subscribeNote(
 /** Saves the note; resolves with the server's save time. */
 export async function saveNote(_uid: string, notebookId: string, content: NoteContent): Promise<number> {
   const res = (await send('PUT', `/api/notebooks/${enc(notebookId)}/note`, { content })) as { updatedAt?: number } | null;
+  notifyTopics(`note:${notebookId}`, 'notebooks');
   return res?.updatedAt ?? 0;
 }
 
@@ -59,6 +60,7 @@ export async function appendToNote(notebookId: string, text: string): Promise<vo
   await send('PUT', `/api/notebooks/${enc(notebookId)}/note`, {
     content: { type: 'doc', content: [...(doc.content ?? []), ...paragraphs] },
   });
+  notifyTopics(`note:${notebookId}`, 'notebooks');
 }
 
 /** Downloads one of the user's own note images (only local upload URLs are fetched). */

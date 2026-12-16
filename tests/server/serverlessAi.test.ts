@@ -1,13 +1,21 @@
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import handler from '../../api/index.ts';
 import { aiResponseSchema, aiStatusSchema } from '../../src/shared/schemas.ts';
 
 let server: http.Server;
 let base: string;
+let tmpDir: string;
 
 beforeAll(async () => {
+  tmpDir = resolve('.tmp-test', `sv-ai-${randomBytes(4).toString('hex')}`);
+  mkdirSync(tmpDir, { recursive: true });
+  process.env.AKSHAR_SERVERLESS_STORE = join(tmpDir, 'store.json');
+  process.env.AKSHAR_SERVERLESS_FILES = join(tmpDir, 'files');
   server = http.createServer((req, res) => {
     void handler(req, res);
   });
@@ -18,6 +26,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  delete process.env.AKSHAR_SERVERLESS_STORE;
+  delete process.env.AKSHAR_SERVERLESS_FILES;
+  rmSync(tmpDir, { recursive: true, force: true });
 });
 
 afterEach(() => {

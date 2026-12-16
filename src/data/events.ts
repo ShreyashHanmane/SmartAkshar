@@ -19,13 +19,21 @@ function setConnected(value: boolean) {
 
 function ensureSource() {
   if (source || typeof EventSource === 'undefined') return;
-  source = new EventSource('/api/events');
-  source.onopen = () => {
+  const es = new EventSource('/api/events');
+  source = es;
+  es.onopen = () => {
     setConnected(true);
     if (wasDisconnected) for (const l of listeners) l.refresh();
     wasDisconnected = false;
   };
-  source.onerror = () => {
+  // Serverless environments send a single "ping" event and close the stream; treat as connected without polling.
+  es.addEventListener('ping', () => {
+    setConnected(true);
+    wasDisconnected = false;
+    es.close();
+    if (source === es) source = null;
+  });
+  es.onerror = () => {
     wasDisconnected = true;
     setConnected(false);
     if (source && source.readyState === 2) {
@@ -33,7 +41,7 @@ function ensureSource() {
       source = null;
     }
   };
-  source.onmessage = (event) => {
+  es.onmessage = (event) => {
     let topic: unknown;
     try {
       topic = JSON.parse(String(event.data));
@@ -43,6 +51,13 @@ function ensureSource() {
     if (typeof topic !== 'string') return;
     for (const l of listeners) if (l.matches(topic)) l.refresh();
   };
+}
+
+/** Notifies in-tab live subscribers for the given topics (keeps UI reactive even without persistent SSE). */
+export function notifyTopics(...topics: string[]) {
+  for (const topic of topics) {
+    for (const l of listeners) if (l.matches(topic)) l.refresh();
+  }
 }
 
 export function onTopic(topics: string[], refresh: () => void): () => void {

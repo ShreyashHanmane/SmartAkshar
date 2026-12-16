@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LOCAL_KEY_PREFIX } from '../../data/auth';
 import { DEFAULT_SETTINGS, type Settings } from '../../data/models';
 import { saveSettings, subscribeSettings } from '../../data/profile';
@@ -19,17 +19,42 @@ const SettingsContext = createContext<SettingsValue>({ settings: DEFAULT_SETTING
 
 /**
  * Loads the signed-in user's saved settings and applies theme + text size.
- * Changes apply instantly (optimistic) and are saved to Firestore; the last
+ * Changes apply instantly (optimistic) and are saved to the backend/cache; the last
  * appearance is cached locally so the next page load paints in the right theme.
  */
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const session = useSession();
   const toast = useToast();
   const uid = session.status === 'signedIn' ? session.user.uid : null;
-  const live = useLive<Settings>(uid, (next, fail) =>
-    uid ? subscribeSettings(uid, next, fail) : () => undefined,
-  );
+  const inFlightRef = useRef<Partial<Record<keyof Settings, number>>>({});
+  const latestDataRef = useRef<Settings | null>(null);
   const [pending, setPending] = useState<Partial<Settings>>({});
+
+  const live = useLive<Settings>(uid, (next, fail) =>
+    uid
+      ? subscribeSettings(
+          uid,
+          (data) => {
+            latestDataRef.current = data;
+            setPending((prev) => {
+              let changed = false;
+              const nextPending: Partial<Settings> = {};
+              for (const [k, v] of Object.entries(prev)) {
+                const key = k as keyof Settings;
+                if ((inFlightRef.current[key] ?? 0) === 0 && data[key] === v) {
+                  changed = true;
+                } else {
+                  (nextPending as Record<string, unknown>)[key] = v;
+                }
+              }
+              return changed ? nextPending : prev;
+            });
+            next(data);
+          },
+          fail,
+        )
+      : () => undefined,
+  );
 
   const settings = useMemo<Settings>(
     () => ({ ...(live.status === 'ready' ? live.data : DEFAULT_SETTINGS), ...pending }),
@@ -50,17 +75,41 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const update = useCallback(
     (patch: Partial<Settings>) => {
       if (!uid) return;
-      const drop = () =>
-        setPending(
-          (p) =>
-            Object.fromEntries(Object.entries(p).filter(([key]) => !(key in patch))) as Partial<Settings>,
+      const keys = Object.keys(patch) as (keyof Settings)[];
+      for (const key of keys) {
+        inFlightRef.current[key] = (inFlightRef.current[key] ?? 0) + 1;
+      }
+      const drop = (force: boolean) =>
+        setPending((p) =>
+          Object.fromEntries(
+            Object.entries(p).filter(([key, val]) => {
+              const k = key as keyof Settings;
+              if (!(k in patch)) return true;
+              if (force) return false;
+              const confirmed = latestDataRef.current;
+              if ((inFlightRef.current[k] ?? 0) === 0 && confirmed && confirmed[k] === val) {
+                return false;
+              }
+              return true;
+            }),
+          ) as Partial<Settings>,
         );
       setPending((p) => ({ ...p, ...patch }));
       saveSettings(uid, patch)
-        .then(() => toast.success(t('settings.saved')))
-        .catch(() => toast.error(t('settings.saveFailed')))
-        // On success the live snapshot already holds the value; on failure it reverts.
-        .finally(drop);
+        .then(() => {
+          for (const key of keys) {
+            inFlightRef.current[key] = Math.max(0, (inFlightRef.current[key] ?? 1) - 1);
+          }
+          drop(false);
+          toast.success(t('settings.saved'));
+        })
+        .catch(() => {
+          for (const key of keys) {
+            inFlightRef.current[key] = Math.max(0, (inFlightRef.current[key] ?? 1) - 1);
+          }
+          drop(true);
+          toast.error(t('settings.saveFailed'));
+        });
     },
     [uid, toast],
   );
