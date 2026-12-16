@@ -47,7 +47,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/data/**/*.ts', 'tests/**/*.ts', 'server/**/*.ts', 'scripts/**/*.ts'],
+    files: ['api/**/*.ts', 'src/data/**/*.ts', 'tests/**/*.ts', 'server/**/*.ts', 'scripts/**/*.ts'],
     rules: { 'no-restricted-globals': 'off' },
   },
 );
