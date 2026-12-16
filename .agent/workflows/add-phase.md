@@ -49,7 +49,7 @@ Append:
 ### Phase {N}: {name}
 **Status**: ⬜ Not Started
 **Objective**: {objective}
-**Depends on**: Phase {N-1}
+**Depends on**: {dependency}
 
 **Tasks**:
 - [ ] TBD (run /plan {N} to create)
